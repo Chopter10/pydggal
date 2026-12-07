@@ -12,11 +12,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-13, macos-latest]
-        # os: [ubuntu-latest]
-        # os: [windows-2019] #latest]
-        # os: [macos-latest]
-        # os: [macos-13]
         os: [ubuntu-latest, windows-2022, ubuntu-24.04-arm, macos-15-intel, macos-latest]
 
     steps:
@@ -33,7 +28,6 @@ jobs:
         if: matrix.os == 'windows-2022'
         run: |
           # Patch MinGW-w64 header files currently causing troubles for eC compiler (C99 .namedmembers assignments in AVX files, and re-defnitions of function type typedef in winbase.h)
-          #git apply --directory=mingw64 '${{ github.workspace }}\patches\mingw64-gcc-12.2.0-patches.patch'
           cd C:\
           copy ${{ github.workspace }}\patches\lib\gcc\x86_64-w64-mingw32\12.2.0\include\avx512fp16intrin.h C:\mingw64\lib\gcc\x86_64-w64-mingw32\14.2.0\include\avx512fp16intrin.h
           copy ${{ github.workspace }}\patches\lib\gcc\x86_64-w64-mingw32\12.2.0\include\avx512fp16vlintrin.h C:\mingw64\lib\gcc\x86_64-w64-mingw32\14.2.0\include\avx512fp16vlintrin.h
@@ -48,28 +42,31 @@ jobs:
         run: git submodule update --init --recursive
 
       - name: Install cibuildwheel
-        run: python3 -m pip install cibuildwheel #==2.23.3
+        run: python3 -m pip install cibuildwheel
 
       - name: Set ARM64 path only on Apple Silicon
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: |
           echo "ARM64_PACKAGES=${{ github.workspace }}/arm64_packages" >> $GITHUB_ENV
+
       - name: Build wheels
         run: python3 -m cibuildwheel --output-dir wheelhouse
         env:
             CIBW_ENABLE: "pypy pypy-eol"
-            # Windows PyPy 3.8 build is currently failing due to https://github.com/python-cffi/cffi/issues/170
+            # Windows PyPy 3.8 build is currently failing due to https://github.com
             # 32-bit builds on Windows are not supported because the MinGW-w64 does not have multilib enabled
             CIBW_SKIP: "*-win32 pp*-win* cp*t-*"
             # This ensures WIN_SHELL_COMMANDS does not get defined on Windows in crossplatform.mk, which breaks deep directory creations
             # since commands are executed in a UNIX-like shell expecting 'mkdir -p'
-            CIBW_ENVIRONMENT: 'MSYSCON=y PIP_FIND_LINKS="https://test.pypi.org/simple/ecrt https://test.pypi.org/simple/ecdev"'
+            CIBW_ENVIRONMENT: 'MSYSCON=y PIP_FIND_LINKS="https://pypi.org https://pypi.org"'
             # This manually installs the ARM64 ecdev dependency in $(ARM64_PACKAGES) since the macos-latest runner wrongly installs the x86_64 one
             CIBW_BEFORE_BUILD_MACOS: "${{ runner.arch == 'ARM64' && format('python -m pip install \"ecdev>=0.0.7rc1\" --platform macosx_10_15_arm64 --only-binary=:all: --upgrade --target {0}/arm64_packages', github.workspace) || '' }}"
             CIBW_BUILD_VERBOSITY: 1
+            # Test every built wheel immediately so Windows crashes fail the build instead of publishing broken wheels
+            CIBW_TEST_ENVIRONMENT: 'PIP_FIND_LINKS="https://pypi.org https://pypi.org" PYTHONFAULTHANDLER=1'
+            CIBW_TEST_COMMAND: 'python -c "import dggal; app = dggal.Application(); dggal.pydggal_setup(app)"'
             CIBW_REPAIR_WHEEL_COMMAND_LINUX: 'auditwheel repair -w {dest_dir} {wheel} --exclude libecrt.so'
-            CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: 'delvewheel repair --exclude ecrt.dll -w {dest_dir} {wheel}'
-            # CIBW_REPAIR_WHEEL_COMMAND_MACOS: 'delocate-wheel -w {dest_dir} -v {wheel}'
+            CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: 'delvewheel repair --exclude ecrt.dll --no-mangle-all -w {dest_dir} {wheel}'
             CIBW_REPAIR_WHEEL_COMMAND_MACOS: >
               sh -c '
                 set -e
@@ -87,10 +84,6 @@ jobs:
 
                 cp {wheel} {dest_dir}
               '
-
-        #   CIBW_SOME_OPTION: value
-        #   CIBW_BEFORE_BUILD: |
-        #       python3 -c "print('setuptools version:', setuptools.__version__)"
 
       - uses: actions/upload-artifact@v7
         with:
